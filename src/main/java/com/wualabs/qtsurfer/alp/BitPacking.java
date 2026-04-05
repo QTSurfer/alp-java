@@ -1,0 +1,133 @@
+package com.wualabs.qtsurfer.alp;
+
+/**
+ * Bit-packing utilities for encoding/decoding arrays of integers using a fixed bit width.
+ *
+ * <p>Values are packed tightly into a byte array: each value uses exactly {@code bitWidth} bits,
+ * with no padding between values. The byte order is little-endian within each packed word.
+ */
+public final class BitPacking {
+
+  private BitPacking() {}
+
+  /**
+   * Compute the minimum number of bits required to represent all values in the array after
+   * subtracting the frame (minimum value).
+   *
+   * @param values the encoded longs
+   * @param count number of values
+   * @param frame the minimum value (Frame of Reference)
+   * @return bit width (0 if all values are equal)
+   */
+  public static int computeBitWidth(long[] values, int count, long frame) {
+    long maxDelta = 0;
+    for (int i = 0; i < count; i++) {
+      long delta = values[i] - frame;
+      if (delta > maxDelta) {
+        maxDelta = delta;
+      }
+    }
+    if (maxDelta == 0) return 0;
+    return 64 - Long.numberOfLeadingZeros(maxDelta);
+  }
+
+  /**
+   * Find the minimum value in the array (used as Frame of Reference).
+   *
+   * @param values the encoded longs
+   * @param count number of values
+   * @return the minimum value
+   */
+  public static long findFrame(long[] values, int count) {
+    long min = Long.MAX_VALUE;
+    for (int i = 0; i < count; i++) {
+      if (values[i] < min) {
+        min = values[i];
+      }
+    }
+    return min;
+  }
+
+  /**
+   * Pack values into a byte array using fixed bit width after subtracting the frame.
+   *
+   * @param values input values
+   * @param count number of values
+   * @param frame Frame of Reference (subtracted from each value)
+   * @param bitWidth bits per value
+   * @return packed byte array
+   */
+  public static byte[] pack(long[] values, int count, long frame, int bitWidth) {
+    if (bitWidth == 0) {
+      return new byte[0]; // all values are identical
+    }
+    int totalBits = count * bitWidth;
+    int totalBytes = (totalBits + 7) / 8;
+    byte[] packed = new byte[totalBytes];
+
+    int bitPos = 0;
+    for (int i = 0; i < count; i++) {
+      long delta = values[i] - frame;
+      writeBits(packed, bitPos, delta, bitWidth);
+      bitPos += bitWidth;
+    }
+    return packed;
+  }
+
+  /**
+   * Unpack values from a packed byte array.
+   *
+   * @param packed the packed byte array
+   * @param count number of values to unpack
+   * @param frame Frame of Reference (added to each unpacked delta)
+   * @param bitWidth bits per value
+   * @param output output array for unpacked values (must be at least count-sized)
+   */
+  public static void unpack(byte[] packed, int count, long frame, int bitWidth, long[] output) {
+    if (bitWidth == 0) {
+      java.util.Arrays.fill(output, 0, count, frame);
+      return;
+    }
+    int bitPos = 0;
+    for (int i = 0; i < count; i++) {
+      output[i] = frame + readBits(packed, bitPos, bitWidth);
+      bitPos += bitWidth;
+    }
+  }
+
+  private static void writeBits(byte[] buf, int bitPos, long value, int bitWidth) {
+    long mask = (bitWidth == 64) ? -1L : (1L << bitWidth) - 1;
+    value &= mask;
+    int byteIdx = bitPos / 8;
+    int bitOffset = bitPos % 8;
+
+    // Write up to 9 bytes (64 bits + 7 bit offset)
+    int bitsRemaining = bitWidth;
+    while (bitsRemaining > 0) {
+      int bitsToWrite = Math.min(8 - bitOffset, bitsRemaining);
+      int byteMask = ((1 << bitsToWrite) - 1) << bitOffset;
+      buf[byteIdx] = (byte) ((buf[byteIdx] & ~byteMask) | ((value << bitOffset) & byteMask));
+      value >>>= bitsToWrite;
+      bitsRemaining -= bitsToWrite;
+      bitOffset = 0;
+      byteIdx++;
+    }
+  }
+
+  private static long readBits(byte[] buf, int bitPos, int bitWidth) {
+    int byteIdx = bitPos / 8;
+    int bitOffset = bitPos % 8;
+
+    long result = 0;
+    int bitsRead = 0;
+    while (bitsRead < bitWidth) {
+      int bitsToRead = Math.min(8 - bitOffset, bitWidth - bitsRead);
+      int byteMask = (1 << bitsToRead) - 1;
+      result |= (long) ((buf[byteIdx] >>> bitOffset) & byteMask) << bitsRead;
+      bitsRead += bitsToRead;
+      bitOffset = 0;
+      byteIdx++;
+    }
+    return result;
+  }
+}
