@@ -151,4 +151,4 @@ dependencies {
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Copyright 2026 Wualabs LTD. Apache License 2.0 — see [LICENSE](LICENSE).
