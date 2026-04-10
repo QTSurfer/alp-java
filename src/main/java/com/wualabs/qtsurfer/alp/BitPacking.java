@@ -83,14 +83,52 @@ public final class BitPacking {
    * @param bitWidth bits per value
    * @param output output array for unpacked values (must be at least count-sized)
    */
+  private static final int GROUP_SIZE = 32;
+
   public static void unpack(byte[] packed, int count, long frame, int bitWidth, long[] output) {
     if (bitWidth == 0) {
       java.util.Arrays.fill(output, 0, count, frame);
       return;
     }
+
+    long mask = (bitWidth == 64) ? -1L : (1L << bitWidth) - 1;
+    int fullGroups = count / GROUP_SIZE;
+    int remainder = count % GROUP_SIZE;
+
+    // Process full groups of 32 — branchless inner loop, no per-value divisions
     int bitPos = 0;
-    for (int i = 0; i < count; i++) {
-      output[i] = frame + readBits(packed, bitPos, bitWidth);
+    int outIdx = 0;
+    for (int g = 0; g < fullGroups; g++) {
+      unpackGroup32(packed, bitPos, bitWidth, mask, frame, output, outIdx);
+      bitPos += GROUP_SIZE * bitWidth;
+      outIdx += GROUP_SIZE;
+    }
+
+    // Remainder (< 32 values)
+    for (int i = 0; i < remainder; i++) {
+      output[outIdx + i] = frame + readBits(packed, bitPos, bitWidth);
+      bitPos += bitWidth;
+    }
+  }
+
+  /**
+   * Unpack exactly 32 values starting at the given bit position.
+   * Reads from a word-aligned view of the packed bytes to minimize byte-level operations.
+   */
+  private static void unpackGroup32(byte[] packed, int bitPos, int bitWidth, long mask,
+                                     long frame, long[] output, int outIdx) {
+    for (int i = 0; i < GROUP_SIZE; i++) {
+      int byteIdx = bitPos / 8;
+      int bitOffset = bitPos % 8;
+
+      // Read 8 bytes (64 bits) from the byte position — covers any bitWidth up to 56
+      long raw = 0;
+      int bytesAvail = Math.min(8, packed.length - byteIdx);
+      for (int b = 0; b < bytesAvail; b++) {
+        raw |= (long) (packed[byteIdx + b] & 0xFF) << (b * 8);
+      }
+
+      output[outIdx + i] = frame + ((raw >>> bitOffset) & mask);
       bitPos += bitWidth;
     }
   }

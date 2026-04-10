@@ -63,8 +63,12 @@ public final class AlpEncoder {
    * @param f factor (divide by 10^f)
    * @return the encoded long integer
    */
+  /** Magic number for branchless rounding: 2^51 + 2^52 = 3 * 2^51. */
+  private static final double MAGIC = 6755399441055744.0;
+
   public static long encode(double value, int e, int f) {
-    return Math.round(value * POW10_DOUBLE[e] * INV_POW10[f]);
+    double scaled = value * POW10_DOUBLE[e] * INV_POW10[f];
+    return (long) (scaled + MAGIC - MAGIC);
   }
 
   /**
