@@ -65,13 +65,42 @@ public final class BitPacking {
     int totalBytes = (totalBits + 7) / 8;
     byte[] packed = new byte[totalBytes];
 
+    long mask = (bitWidth == 64) ? -1L : (1L << bitWidth) - 1;
+    int fullGroups = count / GROUP_SIZE;
+    int remainder = count % GROUP_SIZE;
+
     int bitPos = 0;
-    for (int i = 0; i < count; i++) {
-      long delta = values[i] - frame;
-      writeBits(packed, bitPos, delta, bitWidth);
+    int inIdx = 0;
+    for (int g = 0; g < fullGroups; g++) {
+      packGroup32(packed, bitPos, bitWidth, mask, frame, values, inIdx);
+      bitPos += GROUP_SIZE * bitWidth;
+      inIdx += GROUP_SIZE;
+    }
+
+    // Remainder
+    for (int i = 0; i < remainder; i++) {
+      writeBits(packed, bitPos, (values[inIdx + i] - frame) & mask, bitWidth);
       bitPos += bitWidth;
     }
     return packed;
+  }
+
+  private static void packGroup32(byte[] buf, int bitPos, int bitWidth, long mask,
+                                   long frame, long[] values, int inIdx) {
+    for (int i = 0; i < GROUP_SIZE; i++) {
+      long delta = (values[inIdx + i] - frame) & mask;
+      int byteIdx = bitPos / 8;
+      int bitOffset = bitPos % 8;
+
+      // Write delta into the byte array using word-aligned writes
+      long shifted = delta << bitOffset;
+      int bytesNeeded = (bitOffset + bitWidth + 7) / 8;
+      for (int b = 0; b < bytesNeeded && byteIdx + b < buf.length; b++) {
+        buf[byteIdx + b] |= (byte) (shifted >>> (b * 8));
+      }
+
+      bitPos += bitWidth;
+    }
   }
 
   /**
