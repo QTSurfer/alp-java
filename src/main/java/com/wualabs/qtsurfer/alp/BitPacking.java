@@ -22,12 +22,17 @@ public final class BitPacking {
   public static int computeBitWidth(long[] values, int count, long frame) {
     long maxDelta = 0;
     for (int i = 0; i < count; i++) {
+      // frame is the array minimum, so value - frame is a non-negative magnitude — but when the
+      // span exceeds Long.MAX_VALUE the subtraction overflows into a negative-looking long. Compare
+      // (and carry maxDelta) as UNSIGNED: a signed '>' would treat that wrapped delta as smaller
+      // than 0 and drop it, under-reporting the width and silently truncating the widest values.
       long delta = values[i] - frame;
-      if (delta > maxDelta) {
+      if (Long.compareUnsigned(delta, maxDelta) > 0) {
         maxDelta = delta;
       }
     }
     if (maxDelta == 0) return 0;
+    // numberOfLeadingZeros already treats the bits as unsigned, so a full-64-bit maxDelta yields 64.
     return 64 - Long.numberOfLeadingZeros(maxDelta);
   }
 

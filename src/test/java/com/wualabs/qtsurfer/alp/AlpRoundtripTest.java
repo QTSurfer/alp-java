@@ -183,4 +183,45 @@ class AlpRoundtripTest {
           .isEqualTo(Double.doubleToRawLongBits(values[i]));
     }
   }
+
+  /**
+   * Pins the full-width path directly: pack/unpack at an explicit bitWidth of 64. The width sweep
+   * above tops out at 63 (frame 0 + non-negative longs can never force width 64), so without this
+   * the byte-accurate fallback is never exercised at its widest. Full 64-bit patterns must
+   * round-trip losslessly.
+   */
+  @Test
+  void bitPackingIsLosslessAtExplicitWidth64() {
+    int n = 60;
+    long[] values = new long[n];
+    for (int i = 0; i < n; i++) {
+      values[i] = (i % 2 == 0) ? 0x8000000000000000L + i : 0x7FFFFFFFFFFFFFFFL - i;
+    }
+    long frame = 0L; // deltas == raw values → full-range 64-bit patterns
+    byte[] packed = BitPacking.pack(values, n, frame, 64);
+    long[] out = new long[n];
+    BitPacking.unpack(packed, n, frame, 64, out);
+    assertThat(out).containsExactly(values);
+  }
+
+  /**
+   * Regression: {@link BitPacking#computeBitWidth} carried its running max with a SIGNED compare, so
+   * a frame→max span wider than {@code Long.MAX_VALUE} overflowed each delta to a negative-looking
+   * long that was dropped — the method returned 0 (or an under-count), packing emitted an empty/short
+   * buffer and every value decoded back as the frame. With the unsigned compare the width is 64 and
+   * the round-trip is lossless.
+   */
+  @Test
+  void computeBitWidthIsUnsignedForSpansWiderThanLongMax() {
+    long[] values = {Long.MIN_VALUE, 0L, Long.MAX_VALUE};
+    int n = values.length;
+    long frame = BitPacking.findFrame(values, n);
+    int bitWidth = BitPacking.computeBitWidth(values, n, frame);
+    assertThat(bitWidth).as("span 2^64-1 needs the full width").isEqualTo(64);
+
+    byte[] packed = BitPacking.pack(values, n, frame, bitWidth);
+    long[] out = new long[n];
+    BitPacking.unpack(packed, n, frame, bitWidth, out);
+    assertThat(out).as("lossless across a full-range span").containsExactly(values);
+  }
 }
