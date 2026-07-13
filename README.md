@@ -118,9 +118,9 @@ double decoded = AlpEncoder.decode(encoded, e, f);  // → 65432.17 (bit-exact)
 </repositories>
 
 <dependency>
-    <groupId>com.github.qtsurfer</groupId>
+    <groupId>com.qtsurfer</groupId>
     <artifactId>alp-java</artifactId>
-    <version>0.1.0</version>
+    <version>x.x.x</version>
 </dependency>
 ```
 
@@ -132,7 +132,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.qtsurfer:alp-java:0.1.0'
+    implementation 'com.qtsurfer:alp-java:x.x.x'
 }
 ```
 
