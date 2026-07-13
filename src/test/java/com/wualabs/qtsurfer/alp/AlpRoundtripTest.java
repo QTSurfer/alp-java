@@ -136,4 +136,51 @@ class AlpRoundtripTest {
           .isEqualTo(Double.doubleToRawLongBits(values[i]));
     }
   }
+
+  /**
+   * Regression: the 32-wide word-aligned fast path in {@link BitPacking} silently dropped the high
+   * bits of any value with {@code bitWidth > 56} (a value straddled a 9th byte the fast path never
+   * touched), corrupting the packed bytes at write time. {@code n > GROUP_SIZE} so the group path is
+   * exercised. Must round-trip losslessly at every bit width.
+   */
+  @Test
+  void bitPackingIsLosslessForEveryBitWidth() {
+    int n = 60;
+    for (int bitWidth = 1; bitWidth <= 64; bitWidth++) {
+      long span = (bitWidth >= 63) ? Long.MAX_VALUE : (1L << bitWidth) - 1;
+      long[] values = new long[n];
+      for (int i = 0; i < n; i++) {
+        values[i] = (i % 2 == 0) ? 0L : span - (i * 1234567L & span);
+      }
+      long frame = BitPacking.findFrame(values, n);
+      int actualWidth = BitPacking.computeBitWidth(values, n, frame);
+      byte[] packed = BitPacking.pack(values, n, frame, actualWidth);
+      long[] out = new long[n];
+      BitPacking.unpack(packed, n, frame, actualWidth, out);
+      assertThat(out).as("round-trip at bitWidth=%d", actualWidth).containsExactly(values);
+    }
+  }
+
+  /**
+   * Regression at the ALP level: high-precision values force a large exponent, which pushes the
+   * FOR-encoded integers past 56 bits (bitWidth 61 for this input). Before the fix this corrupted
+   * ~1/3 of the vector by an order of magnitude. Must be bit-exact lossless.
+   */
+  @Test
+  void compressIsLosslessWhenExponentForcesWideBitWidth() {
+    int n = 64;
+    double[] values = new double[n];
+    for (int i = 0; i < n; i++) {
+      values[i] = 63000.0 + i * 270.0 + ((i * 2654435761L) >>> 8 & 0x1FFFFFL) * 1e-13;
+    }
+    byte[] compressed = new AlpCompressor().compress(values, n);
+    double[] decompressed = new AlpDecompressor().decompress(compressed);
+
+    assertThat(decompressed).hasSize(n);
+    for (int i = 0; i < n; i++) {
+      assertThat(Double.doubleToRawLongBits(decompressed[i]))
+          .as("value[%d] in=%s out=%s", i, values[i], decompressed[i])
+          .isEqualTo(Double.doubleToRawLongBits(values[i]));
+    }
+  }
 }
