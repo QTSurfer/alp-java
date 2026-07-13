@@ -66,8 +66,13 @@ public final class BitPacking {
     byte[] packed = new byte[totalBytes];
 
     long mask = (bitWidth == 64) ? -1L : (1L << bitWidth) - 1;
-    int fullGroups = count / GROUP_SIZE;
-    int remainder = count % GROUP_SIZE;
+    // The 32-wide fast path assembles each value inside a single 64-bit word, which only holds a
+    // value while bitOffset + bitWidth <= 64. Since bitOffset can be up to 7, that guarantee holds
+    // only for bitWidth <= MAX_FAST_BITWIDTH (56); beyond that a value straddles a 9th byte and the
+    // word-aligned write drops its high bits (long shift overflow), corrupting the data at rest.
+    // Wider values fall back to the byte-accurate path, which is correct for any width up to 64.
+    int fullGroups = (bitWidth <= MAX_FAST_BITWIDTH) ? count / GROUP_SIZE : 0;
+    int remainder = count - fullGroups * GROUP_SIZE;
 
     int bitPos = 0;
     int inIdx = 0;
@@ -77,7 +82,7 @@ public final class BitPacking {
       inIdx += GROUP_SIZE;
     }
 
-    // Remainder
+    // Remainder (and every value when bitWidth exceeds the fast-path limit)
     for (int i = 0; i < remainder; i++) {
       writeBits(packed, bitPos, (values[inIdx + i] - frame) & mask, bitWidth);
       bitPos += bitWidth;
@@ -114,6 +119,14 @@ public final class BitPacking {
    */
   private static final int GROUP_SIZE = 32;
 
+  /**
+   * Largest bit width the 32-wide word-aligned fast path can handle correctly. Its inner loop reads a
+   * single 64-bit word per value, which fully contains a value only while bitOffset + bitWidth &lt;=
+   * 64; with bitOffset up to 7 that caps the width at 56. Wider values must use the byte-accurate
+   * path ({@link #writeBits}/{@link #readBits}).
+   */
+  private static final int MAX_FAST_BITWIDTH = 56;
+
   public static void unpack(byte[] packed, int count, long frame, int bitWidth, long[] output) {
     if (bitWidth == 0) {
       java.util.Arrays.fill(output, 0, count, frame);
@@ -121,8 +134,10 @@ public final class BitPacking {
     }
 
     long mask = (bitWidth == 64) ? -1L : (1L << bitWidth) - 1;
-    int fullGroups = count / GROUP_SIZE;
-    int remainder = count % GROUP_SIZE;
+    // See pack(): the group fast path is only correct up to MAX_FAST_BITWIDTH; wider values are
+    // decoded value-by-value with the byte-accurate reader that mirrors writeBits().
+    int fullGroups = (bitWidth <= MAX_FAST_BITWIDTH) ? count / GROUP_SIZE : 0;
+    int remainder = count - fullGroups * GROUP_SIZE;
 
     // Process full groups of 32 — branchless inner loop, no per-value divisions
     int bitPos = 0;
@@ -133,7 +148,7 @@ public final class BitPacking {
       outIdx += GROUP_SIZE;
     }
 
-    // Remainder (< 32 values)
+    // Remainder (< 32 values, or every value when bitWidth exceeds the fast-path limit)
     for (int i = 0; i < remainder; i++) {
       output[outIdx + i] = frame + readBits(packed, bitPos, bitWidth);
       bitPos += bitWidth;
